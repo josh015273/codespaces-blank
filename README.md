@@ -1,8 +1,9 @@
 # Discord Status Bot
 
-A small Discord bot with a `/check` slash command. It checks whether an input
-passes the Luhn checksum; it does not contact an external service or verify
-whether a payment card account exists.
+A small Discord bot with `/check`, `/checklive`, `/bin`, `/ping`, `/status`,
+`/help`, and `/about` slash commands. `/check` and `/checklive` use local
+format and Luhn checks; they do not contact a payment service or verify whether
+a card account exists. `/bin` returns public BIN/IIN metadata.
 
 **Privacy:** Do not enter real payment card numbers in Discord. The response is
 private (ephemeral), but command input is still sent through Discord. The bot
