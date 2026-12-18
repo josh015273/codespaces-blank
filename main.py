@@ -9,11 +9,7 @@ import time
 # Load environment variables
 load_dotenv()
 TOKEN = os.getenv('DISCORD_BOT_TOKEN')
-CHANNEL_ID = int(os.getenv('STATUS_CHANNEL_ID', '0'))
-
-# LIVE STRIPE ENDPOINT FOR TESTING CARDS
-# This endpoint simulates a $0.50 charge which banks use to validate cards
-LIVE_STRIPE_URL = "https://api.stripe.com/v1/charges"
+CHANNEL_ID = int(os.getenv('STATUS_CHANNEL_ID', '0')) 
 
 intents = discord.Intents.default()
 intents.message_content = True
@@ -30,99 +26,33 @@ async def luhn_check(card_number: str) -> bool:
         total += sum(divmod(n * 2, 10))
     return total % 10 == 0
 
-
-async def check_card_live(session: aiohttp.ClientSession, card_data: dict):
-    """Sends a request to the LIVE Stripe endpoint."""
-    # Format: number|exp|cvv
-    source_str = f"{card_data['number']}|{card_data['exp']}"
-
-    payload = {
-        "amount": 50,  # $0.50 authorization
-        "currency": "usd",
-        "source": source_str,
-        "capture": False,  # Authorization only, doesn't actually charge money
-    }
-
-    try:
-        async with session.post(
-            LIVE_STRIPE_URL,
-            json=payload,
-            timeout=aiohttp.ClientTimeout(total=15),
-        ) as response:
-            status_code = response.status
-
-            # 200 = Approved (or Pending Auth)
-            # 400/401/402 = Declined or Invalid
-            if status_code == 200:
-                return {"status": "APPROVED", "card": card_data}
-            else:
-                return {"status": "DECLINED", "card": card_data}
-    except Exception:
-        return {"status": "TIMEOUT", "card": card_data}
-
-
-@bot.command(name='crack')
-async def auto_crack(ctx):
-    await ctx.send("🔍 Scanning `dumps.txt`...")
-
-    cards = []
-    try:
-        with open('dumps.txt', 'r') as f:
-            lines = f.readlines()
-
-        for line in lines:
-            parts = line.strip().split('|')
-            if len(parts) >= 3:
-                num = parts[0].strip()
-                exp = parts[1].strip()
-                cvv = parts[2].strip()
-
-                # Skip invalid formats
-                if len(num) < 13 or not luhn_check(num):
-                    continue
-
-                cards.append({"number": num, "exp": exp, "cvv": cvv})
-    except FileNotFoundError:
-        await ctx.send("❌ Error: `dumps.txt` not found.")
-        return
-
-    if not cards:
-        await ctx.send("No valid card numbers found in dumps.txt.")
-        return
-
-    await ctx.send(f"Found {len(cards)} valid Luhn cards. Starting live check...")
-
-    semaphore = asyncio.Semaphore(10)  # Check 10 cards at once
-    approved = []
-
-    async with aiohttp.ClientSession() as session:
-        tasks = [check_card_live(session, card) for card in cards]
-        results = await asyncio.gather(*tasks)
-
-        for result in results:
-            if result.get('status') == 'APPROVED':
-                approved.append(result)
-
-    if approved:
-        output = f"✅ **{len(approved)} Live Cards Found:**\n"
-        for card in approved:
-            output += f"`{card['card']['number']}||{card['card']['exp']}||{card['card']['cvv']}`\n"
-
-        # Save to file
-        with open('approved_cards.txt', 'a') as f:
-            for c in approved:
-                f.write(f"{c['card']['number']}|{c['card']['exp']}|{c['card']['cvv']}\n")
-
-        await ctx.send(output)
-        await ctx.send("Saved to `approved_cards.txt`")
-    else:
-        await ctx.send("❌ No live cards found this run.")
-
-
 @bot.event
 async def on_ready():
-    print(f'Logged in as {bot.user}')
-    await bot.change_presence(activity=discord.Game(name="Live Card Checker"))
+    print(f'{bot.user} has connected to Discord!')
+    await bot.tree.sync()  # Registers all slash commands like /check
 
+@bot.tree.command(name="check", description="Check a credit card")
+async def check(interaction: discord.Interaction, card: str):
+    await interaction.response.send_message("Checking card...", ephemeral=True)
+    
+    # Remove spaces and dashes
+    clean_card = "".join(card.split())
+    
+    if not clean_card.isdigit():
+        await interaction.followup.send("Invalid card format.", ephemeral=True)
+        return
+        
+    if len(clean_card) < 13 or len(clean_card) > 19:
+        await interaction.followup.send("Card length invalid.", ephemeral=True)
+        return
 
-bot.run(TOKEN)
+    is_valid_luhn = luhn_check(clean_card)
+    
+    response_msg = f"Card: `{clean_card}`\nLuhn Check: {'✅ Valid' if is_valid_luhn else '❌ Invalid'}"
+    
+    # TODO: Add live Stripe/Bin check logic here if you have an API key
+    
+    await interaction.followup.send(response_msg, ephemeral=True)
+
+if __name__ == "__main__":
+    bot.run(TOKEN)
